@@ -1,6 +1,6 @@
 # Better Card Selection · 悬浮卡片点选增强
 
-[下载最新版 / Download ZIP](https://github.com/caoshuwen132/PinAndPick/releases/latest/download/PinHover.zip) · [演示视频 / Demo](https://www.bilibili.com/video/BV1m1UCz3EE2/) · [更新记录 / Releases](https://github.com/caoshuwen132/PinAndPick/releases) · [English](#english)
+[下载最新版 / Download ZIP](https://github.com/caoshuwen132/BetterCardSelection/releases/latest/download/PinHover.zip) · [演示视频 / Demo](https://www.bilibili.com/video/BV1m1UCz3EE2/) · [更新记录 / Releases](https://github.com/caoshuwen132/BetterCardSelection/releases) · [English](#english)
 
 在《缺氧》里，想从一堆物资中选中某一块矿石？**双击右键固定悬浮卡片，再左键点一下矿石的卡片**，就能打开它的详情。
 
@@ -44,7 +44,7 @@ Pinned cards update live and follow the map as you pan or zoom. Right-click once
 
 ### Installation
 
-Exit the game and use only one copy, either Steam Workshop or local. For a local install, extract the PinHover folder from the [latest ZIP](https://github.com/caoshuwen132/PinAndPick/releases/latest/download/PinHover.zip) into the directory below. Replace the old folder when upgrading. Enable Better Card Selection in Mods and restart when prompted.
+Exit the game and use only one copy, either Steam Workshop or local. For a local install, extract the PinHover folder from the [latest ZIP](https://github.com/caoshuwen132/BetterCardSelection/releases/latest/download/PinHover.zip) into the directory below. Replace the old folder when upgrading. Enable Better Card Selection in Mods and restart when prompted.
 
     Documents\Klei\OxygenNotIncluded\mods\Local\
 
