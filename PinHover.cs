@@ -9,8 +9,15 @@ namespace CSW.PinHover {
 public sealed class Mod : KMod.UserMod2 {
     public override void OnLoad(Harmony harmony) {
         base.OnLoad(harmony);
-        Cards.InstallCompatibility(harmony);
-        Debug.Log("[PinHover] 1.10.0 loaded");
+        PinSettings.Load();
+        Debug.Log("[PinHover] 1.11.7 loaded");
+    }
+    public override void OnAllModsLoaded(Harmony harmony, IReadOnlyList<KMod.Mod> mods) {
+        base.OnAllModsLoaded(harmony,mods);
+        try { Cards.InstallCompatibility(harmony); }
+        catch (System.Exception ex) {
+            Debug.LogWarning("[PinHover] Better Info Cards integration skipped: "+ex);
+        }
     }
 }
 
@@ -110,21 +117,29 @@ static class Cards {
     static readonly Dictionary<object,Card> sources = new Dictionary<object,Card>();
     static int hoverCell;
     internal static void InstallCompatibility(Harmony harmony) {
+        if (intercepted!=null) return;
         foreach (var asm in System.AppDomain.CurrentDomain.GetAssemblies()) {
             var info=asm.GetType("BetterInfoCards.InfoCard",false);
             if (info==null) continue;
             var intercept=asm.GetType("BetterInfoCards.InterceptHoverDrawer");
             if (intercept==null) continue;
-            intercepted=AccessTools.Field(intercept,"<IsInterceptMode>k__BackingField");
-            activeCard=AccessTools.Field(intercept,"curInfoCard");
-            betterDrawer=AccessTools.Field(intercept,"drawerInstance");
-            betterTarget=AccessTools.Field(info,"selectable");
+            var mode=AccessTools.Field(intercept,"<IsInterceptMode>k__BackingField");
+            var current=AccessTools.Field(intercept,"curInfoCard");
+            var drawer=AccessTools.Field(intercept,"drawerInstance");
+            var target=AccessTools.Field(info,"selectable");
             var draw=AccessTools.Method(info,"Draw");
-            if (draw==null || betterTarget==null || betterDrawer==null || activeCard==null || intercepted==null) {
+            if (draw==null || draw.IsStatic || target==null || target.IsStatic || target.FieldType!=typeof(KSelectable) ||
+                drawer==null || !drawer.IsStatic || drawer.FieldType!=typeof(HoverTextDrawer) ||
+                current==null || !current.IsStatic || current.FieldType!=info ||
+                mode==null || !mode.IsStatic || mode.FieldType!=typeof(bool)) {
                 Debug.LogWarning("[PinHover] Unsupported Better Info Cards version");
                 return;
             }
             harmony.Patch(draw,postfix:new HarmonyMethod(typeof(Cards),"AfterBetterDraw"));
+            betterTarget=target;
+            betterDrawer=drawer;
+            activeCard=current;
+            intercepted=mode;
             Debug.Log("[PinHover] Better Info Cards compatibility enabled");
             return;
         }
@@ -291,25 +306,34 @@ static class Cards {
     }
 
     // Bind the actual drawn background to the loop's object, skipping warning bars.
-    static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions) {
+    static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions, MethodBase original) {
+        var locals=original.GetMethodBody().LocalVariables;
+        var code=new List<CodeInstruction>(instructions);
+        if (locals.Count<2 || locals[0].LocalType!=typeof(int) || locals[1].LocalType!=typeof(HoverTextDrawer)) {
+            Debug.LogWarning("[PinHover] Unexpected hover locals, skipping card mapping");
+            return code;
+        }
+        var result=new List<CodeInstruction>(code.Count+8);
         LocalBuilder selectable = null;
         int phase = 0;
-        foreach (var ins in instructions) {
-            yield return ins;
+        foreach (var ins in code) {
+            result.Add(ins);
             var local = ins.operand as LocalBuilder;
-            if (local != null && local.LocalType == typeof(KSelectable) && ins.opcode == OpCodes.Stloc_S)
+            if (local != null && local.LocalType == typeof(KSelectable) && (ins.opcode == OpCodes.Stloc_S || ins.opcode == OpCodes.Stloc))
                 selectable = local;
             var method = ins.operand as MethodInfo;
             if (method == null) continue;
-            if (method.Name == "GetUnitFormattedName" && selectable != null) phase = 1;
+            if (phase==0 && method.Name == "GetUnitFormattedName" && selectable != null) phase = 1;
             if (method.Name != "EndShadowBar" || phase < 1 || phase > 2) continue;
-            yield return new CodeInstruction(OpCodes.Ldloc_1);
-            yield return new CodeInstruction(OpCodes.Ldloc_0);
-            yield return phase == 1 ? new CodeInstruction(OpCodes.Ldloc, selectable) : new CodeInstruction(OpCodes.Ldnull);
-            yield return new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(Cards), "Record"));
+            result.Add(new CodeInstruction(OpCodes.Ldloc_1));
+            result.Add(new CodeInstruction(OpCodes.Ldloc_0));
+            result.Add(phase == 1 ? new CodeInstruction(OpCodes.Ldloc, selectable) : new CodeInstruction(OpCodes.Ldnull));
+            result.Add(new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(Cards), "Record")));
             phase++;
         }
-        if (phase != 3) Debug.LogWarning("[PinHover] Unrecognized hover layout");
+        if (phase==3) return result;
+        Debug.LogWarning("[PinHover] Unrecognized hover layout, skipping card mapping");
+        return code;
     }
     static void Record(HoverTextDrawer drawer, int cell, KSelectable target) {
         hoverCell=cell;
@@ -455,7 +479,7 @@ static class Cards {
             captureClick=false;
             if (!Ready()) { last=-1f; press.Cancel(); return; }
             press.Begin(point.x,point.y,now);
-            captureClick=pinned || (!dismissed && now-last<=.50f &&
+            captureClick=pinned || (PinSettings.Key==KeyCode.None && !dismissed && now-last<=.50f &&
                 (point-lastPoint).sqrMagnitude<=625f && tick-frame<=5 &&
                 !(ManagementMenu.Instance && ManagementMenu.Instance.IsFullscreenUIActive()));
         }
@@ -485,17 +509,38 @@ static class Cards {
             dismissed=true;
             dismissedAt=point;
         } else {
-            world=ClusterManager.Instance.activeWorldId;
-            pinned=true;
-            AttachToMap(point);
-            MapExtensions();
-            outlined=-2;
-            Debug.Log("[PinHover] pinned "+cards.Count+" cards, joined "+extensions.Count+" extensions");
+            Pin(point);
         }
+    }
+    static void Pin(Vector2 point) {
+        world=ClusterManager.Instance.activeWorldId;
+        pinned=true;
+        AttachToMap(point);
+        MapExtensions();
+        outlined=-2;
+        Debug.Log("[PinHover] pinned "+cards.Count+" cards, joined "+extensions.Count+" extensions");
     }
     static void Poll() {
         int tick=Time.frameCount;
+        // A persistent HUD can be modal. Keep the keyboard screen filter out of right-click tracking.
+        if (!Application.isFocused) {
+            press.Cancel();
+            last=-1f;
+            eatLeft=captureClick=false;
+            return;
+        }
         PollRight(tick);
+        if (PinSettings.Pressed() && !pinned) {
+            if (!Ready()) PinSettings.Skipped("select tool inactive");
+            else if (PlayerController.Instance.IsDragging()) PinSettings.Skipped("dragging");
+            else if (ManagementMenu.Instance && ManagementMenu.Instance.IsFullscreenUIActive())
+                PinSettings.Skipped("fullscreen UI");
+            else if (tick-frame>5) PinSettings.Skipped("no recent hover");
+            else {
+                dismissed=false;
+                Pin(Input.mousePosition);
+            }
+        }
         if (Input.GetMouseButtonDown(0) && leftFrame!=tick) {
             leftFrame=tick;
             last=-1f;
@@ -508,10 +553,14 @@ static class Cards {
     [HarmonyPatch(typeof(KInputController),"Dispatch")]
     static class InputPatch {
         static void Prefix(KInputController __instance, List<KInputEvent> ___mEvents) {
-            if (__instance.IsGamepad) return;
+            if (__instance.IsGamepad || PinSettings.Capture(___mEvents)) return;
             Poll();
             // Right-button events must reach both PlayerController and CameraController.
             if (!eatLeft) return;
+            if (leftFrame!=Time.frameCount && !Input.GetMouseButton(0) && !Input.GetMouseButtonUp(0)) {
+                eatLeft=false;
+                return;
+            }
             for (int i=0;i<___mEvents.Count;i++) {
                 var e=___mEvents[i] as KButtonEvent;
                 if (e==null || !e.IsAction(Action.MouseLeft) || e.IsAction(Action.MouseRight)) continue;
